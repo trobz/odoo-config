@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.9.0 (2026-12-08)
+
+### Features
+
+- Add ir.config_parameter knowledge/web tool ([#17](https://github.com/trobz/odoo-config/pull/17),
+  [`7b18240`](https://github.com/trobz/odoo-config/commit/7b18240bb4235954ac7bea1ac3c8bc6246067804))
+
+
 ## v0.8.0 (2026-11-10)
 
 ### Features
