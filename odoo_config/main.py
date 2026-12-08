@@ -369,7 +369,16 @@ def clean(
     """Remove options unknown to the schema or invalid for the version/edition."""
     schema, _ = load_schema()
     values, secmap = _read_required(config)
-    _output(config, values, secmap, drop_outdated(values, schema, version, enterprise), schema, "clean", diff, inplace)
+    _output(
+        config,
+        values,
+        secmap,
+        drop_outdated(values, schema, version, enterprise, secmap),
+        schema,
+        "clean",
+        diff,
+        inplace,
+    )
 
 
 @app.command()

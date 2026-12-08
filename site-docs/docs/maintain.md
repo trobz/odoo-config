@@ -10,6 +10,20 @@ version (options that don't exist in it) are dropped or hidden. Keys
 unknown to the schema (your own additions) are preserved by every
 command except `clean`, whose job is to remove them.
 
+The schema also knows Odoo's `ir.config_parameter` keys (see
+[Schema](reference/schema.md#config-parameters)), and `explain` shows
+their Settings label. Keys of an `[ir.config_parameter]` section are
+treated apart:
+
+- `clean` keeps them all, unknown ones included: custom and OCA modules
+  add their own parameters.
+- No command drops one for being out of its version range: the mined
+  ranges are a heuristic (a key built at runtime in older code looks
+  new). Enterprise-only keys still follow `--enterprise`.
+- `compact` never drops one at its default: with
+  `server_environment_ir_config_parameter` a value there overrides the
+  database, unlike Odoo's unset default.
+
 | Command   | Does                              | Invalid-for-version | Unknown keys |
 | --------- | --------------------------------- | ------------------- | ------------ |
 | `compact` | drops keys equal to the default   | dropped             | kept         |

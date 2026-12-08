@@ -1,11 +1,15 @@
-from odoo_config.main import _compare_columns, _row_differs
+from typer.testing import CliRunner
+
+from odoo_config.main import _compare_columns, _row_differs, app
 from odoo_config.schema import (
     _merge,
     build,
+    collect_env,
     default_for,
     drop_defaults,
     drop_outdated,
     explain_rows,
+    load_params,
     load_preset_hints,
     load_schema,
     overlay_overrides,
@@ -253,3 +257,112 @@ def test_module_change_auto_install():
     assert "[module_change_auto_install]" not in text
     assert "modules_auto_install_enabled = disable_odoo_online" in text
     assert "modules_auto_install_disabled = iap,iap_mail," in text
+
+
+def test_params_loaded_into_schema():
+    params = load_params()
+    assert params and all(m["section"] == "ir.config_parameter" and m["param"] for m in params.values())
+
+    schema, _ = load_schema()
+    # mined params reach the merged schema with their section and metadata
+    assert schema["web.base.url"]["section"] == "ir.config_parameter"
+    assert schema["web.base.url"]["param"] is True
+    assert "base" in schema["web.base.url"]["modules"]
+    # an overlay entry on a mined param keeps the param tag and its own values
+    assert schema["web.max_file_upload_size"]["param"] is True
+    assert schema["web.max_file_upload_size"]["mandatory"] is True
+    # trobz-only keys of the section are not odoo params
+    assert "param" not in schema["ribbon.name"]
+
+
+def test_params_not_emitted_unless_given():
+    schema, _ = load_schema()
+    full = build(schema, "19.0", "all", {})
+    params = {k for k, m in schema.items() if m.get("param")}
+    # only the overlay's mandatory params are written by default
+    assert {k for k in full if k in params} == {k for k in params & full.keys() if schema[k].get("mandatory")}
+    assert "web.base.url" not in full
+    assert build(schema, "19.0", "bare", {"web.base.url": "https://x"})["web.base.url"] == "https://x"
+
+
+def test_params_kept_by_clean_and_compact():
+    schema, _ = load_schema()
+    values = {"base.login_cooldown_after": "10", "unknown.param": "1", "workers": "4"}
+    # clean keeps known params, drops unknown keys
+    assert set(drop_outdated(values, schema, "19.0")) == {"base.login_cooldown_after", "workers"}
+    # compact never drops a param, even at Odoo's default
+    assert "base.login_cooldown_after" in drop_defaults(values, schema, "19.0")
+
+
+def test_params_explain_uses_label():
+    schema, _ = load_schema()
+    key = next(k for k, m in schema.items() if m.get("param") and m.get("label") and not m.get("help"))
+    ((_, _, help_text, _),) = explain_rows({key: "x"}, schema, None)
+    assert help_text == schema[key]["label"]
+
+
+def test_params_not_dropped_out_of_version_range():
+    # Mined param ranges are heuristic: base.image_autoresize_max_px reads as
+    # 20.0+ because older code builds the key at runtime. A set value survives.
+    schema, _ = load_schema()
+    key = "base.image_autoresize_max_px"
+    assert not valid_for_version(schema[key], "16.0")
+    values = {key: "2048x2048", "without_demo": "True"}  # without_demo: max 18.0
+    assert set(drop_outdated(values, schema, "19.0")) == {key}  # clean
+    assert key in drop_defaults(values, schema, "16.0")  # compact
+    assert key in build(schema, "16.0", "all", values)  # expand / update
+    assert [r[0] for r in explain_rows(values, schema, "16.0")] == [key, "without_demo"]
+    assert [r[0] for r in explain_rows(values, schema, "20.0")] == [key]
+    # but its default is not written out of range
+    assert key not in build(schema, "16.0", "all", {})
+    # edition still applies to params
+    assert "database.expiration_date" not in drop_outdated({"database.expiration_date": "x"}, schema, "19.0")
+
+
+def test_clean_keeps_unknown_params(tmp_path):
+    # Custom and OCA modules add their own ir.config_parameter keys: clean keeps
+    # unknown keys of that section, and still drops unknown [options] keys.
+    conf = tmp_path / "odoo.conf"
+    conf.write_text(
+        "[options]\nworkers = 4\nmy_custom_option = 1\n\n"
+        "[ir.config_parameter]\nmy_module.api_key = abc\nweb.base.url = https://x\n"
+    )
+    values, sections = read_conf(conf)
+    kept = drop_outdated(values, schema := load_schema()[0], "19.0", sections=sections)
+    assert set(kept) == {"workers", "my_module.api_key", "web.base.url"}
+    # without the section map, an unknown dotted key is just unknown
+    assert "my_module.api_key" not in drop_outdated(values, schema, "19.0")
+
+    result = CliRunner().invoke(app, ["clean", "--version", "19.0", "--inplace", str(conf)])
+    assert result.exit_code == 0, result.output
+    text = conf.read_text()
+    assert "my_module.api_key = abc" in text and "[ir.config_parameter]" in text
+    assert "my_custom_option" not in text
+
+
+def test_overlay_params_keep_no_mined_range():
+    # web.max_file_upload_size is mined as 13.0+, but the overlay sets no range:
+    # it stays mandatory on every version, 12.0 included.
+    schema, _ = load_schema()
+    assert "min_version" not in schema["web.max_file_upload_size"]
+    for fmt in ("explicit", "all"):
+        for enterprise in (False, True):
+            assert "web.max_file_upload_size" in build(schema, "12.0", fmt, {}, enterprise)
+
+
+def test_section_params_not_emitted_unless_mandatory():
+    # The rule follows the section, not the mined `param` flag: an overlay-only
+    # key of [ir.config_parameter] is not written with its default either.
+    schema = {
+        "custom.key": {"section": "ir.config_parameter", "default": "x"},
+        "workers": {"default": "2"},
+    }
+    assert build(schema, "19.0", "all", {}) == {"workers": "2"}
+    assert "custom.key" in drop_defaults({"custom.key": "x"}, schema, "19.0")
+
+
+def test_collect_env_skips_params(monkeypatch):
+    schema, _ = load_schema()
+    monkeypatch.setenv("WEB.BASE.URL", "https://x")
+    monkeypatch.setenv("WORKERS", "4")
+    assert collect_env(schema, None) == {"workers": "4"}
