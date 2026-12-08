@@ -35,7 +35,7 @@ Two behaviours the flag list can't express:
 
 ## Schema
 
-The schema is two files, merged at runtime by `schema.load_schema()`:
+The schema is three files, merged at runtime by `schema.load_schema()`:
 
 - **[`odoo_config/options.toml`](odoo_config/options.toml)** — the *odoo
   standard*: option set, defaults, version availability (`min`/`max_version`)
@@ -51,6 +51,27 @@ The schema is two files, merged at runtime by `schema.load_schema()`:
   The odoo root is a parameter, but its layout is fixed: one numeric version
   directory per version, each holding `odoo/tools/config.py`. Limit the set with
   `--versions 17.0,18.0,19.0,20.0`.
+
+- **[`odoo_config/params.toml`](odoo_config/params.toml)** — the *odoo
+  config parameters*: every `ir.config_parameter` key Odoo's community code
+  reads or writes (`get_param`, the typed `get_str`/`get_int`/`get_bool`/
+  `get_float` of 20.0+, Settings fields with `config_parameter=`, data records),
+  with its default, type, Settings label/help, the modules using it and its
+  version range, across 12.0–20.0. Also **generated**; it needs full Odoo
+  checkouts (`odoo/` and `addons/`) in the same layout:
+
+  ```bash
+  uv run python scripts/build_params.py --odoo /path/to/odoo   # or set ODOO_PATH
+  ```
+
+  These keys land in the `[ir.config_parameter]` section, which only OCA's
+  `server_environment_ir_config_parameter` reads: the file value wins over the
+  database (written there on first read, re-imposed on every later write; an
+  empty value raises an error). So the CLI never writes a parameter you didn't
+  give (or the overlay didn't make mandatory), `compact` never drops one,
+  `clean` keeps every key of that section (custom modules add their own) and
+  `explain` shows their Settings label. The mined version ranges are a
+  heuristic, so no command drops a parameter for being out of range.
 
 - **[`odoo_config/overlay.toml`](odoo_config/overlay.toml)** — the *trobz layer*:
   customized defaults, comments, sections (`ir.config_parameter`, `queue_job`, `module_change_auto_install`),

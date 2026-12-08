@@ -70,7 +70,7 @@ demo: ## Render site-docs/demo.tape → site-docs/docs/demo.gif via Docker VHS
 		ghcr.io/charmbracelet/vhs:latest demo.tape
 
 .PHONY: tools-data
-tools-data: ## Refresh the schema snapshot embedded in the 3 web tools
+tools-data: ## Refresh the schema snapshot embedded in the 4 web tools
 	@echo "🚀 Refreshing web tools schema data"
 	@uv run python scripts/export_tools_data.py
 
